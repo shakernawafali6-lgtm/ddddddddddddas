@@ -1,0 +1,1149 @@
+--////////////////////////////////////////////////////
+-- GALAXY MULTI TOOL GUI - FULL FIXED VERSION
+-- LocalScript in StarterPlayerScripts
+--////////////////////////////////////////////////////
+
+--////////////////////////////////////////////////////
+-- SERVICES
+--////////////////////////////////////////////////////
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local TeleportService = game:GetService("TeleportService")
+local Lighting = game:GetService("Lighting")
+local Stats = game:GetService("Stats")
+
+--////////////////////////////////////////////////////
+-- PLAYER / BASIC SETTINGS
+--////////////////////////////////////////////////////
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local DEFAULT_SPEED = 16
+local DEFAULT_JUMP = 50
+local DEFAULT_JUMP_HEIGHT = 7.2
+
+local speedEnabled = false
+local jumpEnabled = false
+local noclipEnabled = false
+local espEnabled = false
+local tweenEnabled = false
+local fullbrightEnabled = false
+local fullbrightConnection = nil
+local brightnessValue = 2
+local clockTimeValue = 14
+local allowRunWithDance = true
+local clickTpEnabled = false
+local flyEnabled = false
+local espNamesEnabled = true
+local espHighlightEnabled = true
+local espBoxEnabled = false
+
+local speedValue = 100
+local jumpValue = 50
+local tweenSpeed = 80
+local animationSpeed = 1
+
+local speedConnection = nil
+local jumpConnection = nil
+local noclipConnection = nil
+local espConnection = nil
+local statsConnection = nil
+local currentAnimationTrack = nil
+local flyConnection = nil
+local clickTpConnection = nil
+
+local savedPositions = {[1] = nil, [2] = nil, [3] = nil}
+local espObjects = {}
+local keysDown = {}
+local mouse = player:GetMouse()
+
+--////////////////////////////////////////////////////
+-- REMOVE OLD GUI
+--////////////////////////////////////////////////////
+
+for _, guiName in ipairs({"GalaxyMultiToolGui", "GalaxyMovementGui"}) do
+	local oldGui = playerGui:FindFirstChild(guiName)
+	if oldGui then oldGui:Destroy() end
+end
+
+--////////////////////////////////////////////////////
+-- CHARACTER FUNCTIONS
+--////////////////////////////////////////////////////
+
+local function getCharacter()
+	return player.Character or player.CharacterAdded:Wait()
+end
+
+local function getHumanoid()
+	local character = getCharacter()
+	return character:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRoot()
+	local character = getCharacter()
+	return character:FindFirstChild("HumanoidRootPart")
+end
+
+local function resetMovement()
+	local humanoid = getHumanoid()
+	if humanoid then
+		humanoid.WalkSpeed = DEFAULT_SPEED
+		humanoid.UseJumpPower = true
+		humanoid.JumpPower = DEFAULT_JUMP
+		humanoid.JumpHeight = DEFAULT_JUMP_HEIGHT
+	end
+end
+
+--////////////////////////////////////////////////////
+-- SPEED SYSTEM
+--////////////////////////////////////////////////////
+
+local function stopSpeed()
+	speedEnabled = false
+	if speedConnection then speedConnection:Disconnect(); speedConnection = nil end
+	local humanoid = getHumanoid()
+	if humanoid then humanoid.WalkSpeed = DEFAULT_SPEED end
+end
+
+local function startSpeed()
+	speedEnabled = true
+	if speedConnection then speedConnection:Disconnect() end
+
+	speedConnection = RunService.RenderStepped:Connect(function()
+		local humanoid = getHumanoid()
+		if humanoid and speedEnabled then
+			humanoid.WalkSpeed = speedValue
+		end
+	end)
+end
+
+--////////////////////////////////////////////////////
+-- JUMP SYSTEM
+--////////////////////////////////////////////////////
+
+local function stopJump()
+	jumpEnabled = false
+	if jumpConnection then jumpConnection:Disconnect(); jumpConnection = nil end
+	local humanoid = getHumanoid()
+	if humanoid then
+		humanoid.UseJumpPower = true
+		humanoid.JumpPower = DEFAULT_JUMP
+		humanoid.JumpHeight = DEFAULT_JUMP_HEIGHT
+	end
+end
+
+local function startJump()
+	jumpEnabled = true
+	if jumpConnection then jumpConnection:Disconnect() end
+
+	jumpConnection = RunService.RenderStepped:Connect(function()
+		local humanoid = getHumanoid()
+		if humanoid and jumpEnabled then
+			humanoid.UseJumpPower = true
+			humanoid.JumpPower = jumpValue
+			humanoid.JumpHeight = math.clamp(jumpValue / 7, 1, 150)
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+		end
+	end)
+end
+
+--////////////////////////////////////////////////////
+-- NOCLIP SYSTEM
+--////////////////////////////////////////////////////
+
+local function stopNoclip()
+	noclipEnabled = false
+	if noclipConnection then noclipConnection:Disconnect(); noclipConnection = nil end
+end
+
+local function startNoclip()
+	noclipEnabled = true
+	if noclipConnection then noclipConnection:Disconnect() end
+
+	noclipConnection = RunService.Stepped:Connect(function()
+		local character = player.Character
+		if character and noclipEnabled then
+			for _, part in ipairs(character:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+				end
+			end
+		end
+	end)
+end
+
+--////////////////////////////////////////////////////
+-- TELEPORT SYSTEM
+--////////////////////////////////////////////////////
+
+local function teleportToCFrame(targetCFrame)
+	local root = getRoot()
+	if not root or not targetCFrame then return end
+
+	if tweenEnabled then
+		local distance = (root.Position - targetCFrame.Position).Magnitude
+		local tweenTime = math.clamp(distance / math.max(tweenSpeed, 1), 0.15, 15)
+		local tween = TweenService:Create(root, TweenInfo.new(tweenTime, Enum.EasingStyle.Linear), {CFrame = targetCFrame})
+		tween:Play()
+	else
+		root.CFrame = targetCFrame
+	end
+end
+
+local function savePosition(slot)
+	local root = getRoot()
+	if root then savedPositions[slot] = root.CFrame end
+end
+
+local function teleportToSaved(slot)
+	if savedPositions[slot] then teleportToCFrame(savedPositions[slot]) end
+end
+
+local function teleportToPlayer(targetPlayer)
+	if not targetPlayer or targetPlayer == player then return end
+	local character = targetPlayer.Character
+	local targetRoot = character and character:FindFirstChild("HumanoidRootPart")
+	if targetRoot then
+		teleportToCFrame(targetRoot.CFrame + Vector3.new(0, 3, 0))
+	end
+end
+
+--////////////////////////////////////////////////////
+-- CLICK TP SYSTEM
+--////////////////////////////////////////////////////
+
+local function stopClickTp()
+	clickTpEnabled = false
+	if clickTpConnection then
+		clickTpConnection:Disconnect()
+		clickTpConnection = nil
+	end
+end
+
+local function startClickTp()
+	clickTpEnabled = true
+	if clickTpConnection then clickTpConnection:Disconnect() end
+
+	clickTpConnection = mouse.Button1Down:Connect(function()
+		if not clickTpEnabled then return end
+		if mouse.Hit then
+			teleportToCFrame(CFrame.new(mouse.Hit.Position + Vector3.new(0, 3, 0)))
+		end
+	end)
+end
+
+--////////////////////////////////////////////////////
+-- FLY SYSTEM
+--////////////////////////////////////////////////////
+
+local flySpeed = 80
+
+local function stopFly()
+	flyEnabled = false
+	if flyConnection then
+		flyConnection:Disconnect()
+		flyConnection = nil
+	end
+
+	local humanoid = getHumanoid()
+	local root = getRoot()
+	if humanoid then humanoid.PlatformStand = false end
+	if root then
+		local bv = root:FindFirstChild("GalaxyFlyVelocity")
+		local bg = root:FindFirstChild("GalaxyFlyGyro")
+		if bv then bv:Destroy() end
+		if bg then bg:Destroy() end
+	end
+end
+
+local function startFly()
+	flyEnabled = true
+	if flyConnection then flyConnection:Disconnect() end
+
+	local root = getRoot()
+	local humanoid = getHumanoid()
+	if not root or not humanoid then return end
+
+	humanoid.PlatformStand = true
+
+	local bodyVelocity = root:FindFirstChild("GalaxyFlyVelocity") or Instance.new("BodyVelocity")
+	bodyVelocity.Name = "GalaxyFlyVelocity"
+	bodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+	bodyVelocity.Velocity = Vector3.zero
+	bodyVelocity.Parent = root
+
+	local bodyGyro = root:FindFirstChild("GalaxyFlyGyro") or Instance.new("BodyGyro")
+	bodyGyro.Name = "GalaxyFlyGyro"
+	bodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+	bodyGyro.P = 9000
+	bodyGyro.Parent = root
+
+	flyConnection = RunService.RenderStepped:Connect(function()
+		local camera = workspace.CurrentCamera
+		local currentRoot = getRoot()
+		local currentHumanoid = getHumanoid()
+		if not camera or not currentRoot or not currentHumanoid or not flyEnabled then return end
+
+		currentHumanoid.PlatformStand = true
+
+		local bv = currentRoot:FindFirstChild("GalaxyFlyVelocity")
+		local bg = currentRoot:FindFirstChild("GalaxyFlyGyro")
+		if not bv or not bg then return end
+
+		local moveDirection = Vector3.zero
+		if keysDown[Enum.KeyCode.W] then moveDirection += camera.CFrame.LookVector end
+		if keysDown[Enum.KeyCode.S] then moveDirection -= camera.CFrame.LookVector end
+		if keysDown[Enum.KeyCode.A] then moveDirection -= camera.CFrame.RightVector end
+		if keysDown[Enum.KeyCode.D] then moveDirection += camera.CFrame.RightVector end
+		if keysDown[Enum.KeyCode.Space] then moveDirection += Vector3.new(0, 1, 0) end
+		if keysDown[Enum.KeyCode.LeftControl] then moveDirection -= Vector3.new(0, 1, 0) end
+
+		if moveDirection.Magnitude > 0 then
+			moveDirection = moveDirection.Unit * flySpeed
+		end
+
+		bv.Velocity = moveDirection
+		bg.CFrame = camera.CFrame
+	end)
+end
+
+--////////////////////////////////////////////////////
+-- ESP SYSTEM
+--////////////////////////////////////////////////////
+
+local function removeEsp(targetPlayer)
+	local data = espObjects[targetPlayer]
+	if data then
+		if data.Highlight then data.Highlight:Destroy() end
+		if data.Billboard then data.Billboard:Destroy() end
+		if data.Box then data.Box:Destroy() end
+		espObjects[targetPlayer] = nil
+	end
+end
+
+local function clearEsp()
+	for targetPlayer in pairs(espObjects) do removeEsp(targetPlayer) end
+end
+
+local function createEsp(targetPlayer)
+	if targetPlayer == player or espObjects[targetPlayer] then return end
+	local character = targetPlayer.Character
+	local head = character and character:FindFirstChild("Head")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not character or not head or not root then return end
+
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "GalaxyESP_Highlight"
+	highlight.FillColor = Color3.fromRGB(170, 35, 255)
+	highlight.OutlineColor = Color3.fromRGB(255, 120, 255)
+	highlight.Enabled = espHighlightEnabled
+	highlight.FillTransparency = 0.65
+	highlight.OutlineTransparency = 0
+	highlight.Adornee = character
+	highlight.Parent = character
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "GalaxyESP_Name"
+	billboard.Size = UDim2.fromOffset(220, 45)
+	billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+	billboard.AlwaysOnTop = true
+	billboard.Adornee = head
+	billboard.Parent = head
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.TextColor3 = Color3.fromRGB(245, 210, 255)
+	label.TextStrokeTransparency = 0.25
+	label.TextSize = 14
+	label.Font = Enum.Font.GothamBold
+	label.Visible = espNamesEnabled
+	label.Text = targetPlayer.Name
+	label.Parent = billboard
+
+	local box = Instance.new("BoxHandleAdornment")
+	box.Name = "GalaxyESP_Box"
+	box.Adornee = root
+	box.AlwaysOnTop = true
+	box.ZIndex = 5
+	box.Size = Vector3.new(4, 6, 2)
+	box.Color3 = Color3.fromRGB(255, 80, 255)
+	box.Transparency = 0.35
+	box.Visible = espBoxEnabled
+	box.Parent = character
+
+	espObjects[targetPlayer] = {Highlight = highlight, Billboard = billboard, Label = label, Box = box}
+end
+
+local function stopEsp()
+	espEnabled = false
+	if espConnection then espConnection:Disconnect(); espConnection = nil end
+	clearEsp()
+end
+
+local function startEsp()
+	espEnabled = true
+	if espConnection then espConnection:Disconnect() end
+
+	espConnection = RunService.RenderStepped:Connect(function()
+		local myRoot = getRoot()
+		for _, targetPlayer in ipairs(Players:GetPlayers()) do
+			if targetPlayer ~= player then
+				createEsp(targetPlayer)
+				local data = espObjects[targetPlayer]
+				local targetRoot = targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+				local targetHumanoid = targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if data then
+					if data.Highlight then data.Highlight.Enabled = espHighlightEnabled end
+					if data.Box then data.Box.Visible = espBoxEnabled end
+					if data.Label then data.Label.Visible = espNamesEnabled end
+				end
+
+				if data and data.Label and myRoot and targetRoot and targetHumanoid then
+					local distance = math.floor((myRoot.Position - targetRoot.Position).Magnitude)
+					local hp = math.floor(targetHumanoid.Health)
+					data.Label.Text = targetPlayer.Name .. " | " .. distance .. "m | HP: " .. hp
+				end
+			end
+		end
+	end)
+end
+
+Players.PlayerRemoving:Connect(removeEsp)
+
+--////////////////////////////////////////////////////
+-- SERVER SYSTEM
+--////////////////////////////////////////////////////
+
+local function rejoinSameServer()
+	TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+end
+
+local function serverHop()
+	TeleportService:Teleport(game.PlaceId, player)
+end
+
+--////////////////////////////////////////////////////
+-- GUI BASE
+--////////////////////////////////////////////////////
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "GalaxyMultiToolGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = playerGui
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.fromOffset(730, 470)
+main.Position = UDim2.new(0.5, -365, 0.5, -235)
+main.BackgroundColor3 = Color3.fromRGB(10, 7, 30)
+main.BorderSizePixel = 0
+main.Visible = true
+main.Parent = gui
+
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 18)
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Thickness = 2
+mainStroke.Color = Color3.fromRGB(180, 50, 255)
+mainStroke.Parent = main
+
+local mainGradient = Instance.new("UIGradient")
+mainGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(25, 10, 80)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(8, 6, 28)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(55, 10, 105))
+})
+mainGradient.Rotation = 35
+mainGradient.Parent = main
+
+--////////////////////////////////////////////////////
+-- TITLE BAR
+--////////////////////////////////////////////////////
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -130, 0, 70)
+title.Position = UDim2.fromOffset(25, 0)
+title.BackgroundTransparency = 1
+title.Text = "askeladd"
+title.TextColor3 = Color3.fromRGB(235, 190, 255)
+title.TextSize = 42
+title.Font = Enum.Font.GothamBlack
+title.TextXAlignment = Enum.TextXAlignment.Center
+title.Active = true
+title.Parent = main
+
+local minimizeBtn = Instance.new("TextButton")
+minimizeBtn.Size = UDim2.fromOffset(42, 42)
+minimizeBtn.Position = UDim2.new(1, -105, 0, 18)
+minimizeBtn.BackgroundColor3 = Color3.fromRGB(35, 10, 65)
+minimizeBtn.Text = "-"
+minimizeBtn.TextColor3 = Color3.fromRGB(255, 90, 235)
+minimizeBtn.TextSize = 28
+minimizeBtn.Font = Enum.Font.GothamBold
+minimizeBtn.Parent = main
+Instance.new("UICorner", minimizeBtn).CornerRadius = UDim.new(0, 8)
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.fromOffset(42, 42)
+closeBtn.Position = UDim2.new(1, -55, 0, 18)
+closeBtn.BackgroundColor3 = Color3.fromRGB(35, 10, 65)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(255, 90, 235)
+closeBtn.TextSize = 22
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.Parent = main
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+
+--////////////////////////////////////////////////////
+-- SCROLLABLE TAB AREA
+--////////////////////////////////////////////////////
+
+local sidebar = Instance.new("ScrollingFrame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.fromOffset(195, 370)
+sidebar.Position = UDim2.fromOffset(22, 82)
+sidebar.BackgroundTransparency = 1
+sidebar.BorderSizePixel = 0
+sidebar.ScrollBarThickness = 5
+sidebar.ScrollBarImageColor3 = Color3.fromRGB(170, 50, 255)
+sidebar.CanvasSize = UDim2.fromOffset(0, 0)
+sidebar.AutomaticCanvasSize = Enum.AutomaticSize.Y
+sidebar.Parent = main
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.Padding = UDim.new(0, 10)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.Parent = sidebar
+
+local function makeTabButton(text, order)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(182, 56)
+	btn.BackgroundColor3 = Color3.fromRGB(14, 10, 45)
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(245, 235, 255)
+	btn.TextSize = 18
+	btn.Font = Enum.Font.GothamBold
+	btn.LayoutOrder = order
+	btn.Parent = sidebar
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(140, 50, 255)
+	stroke.Transparency = 0.35
+	stroke.Thickness = 1.2
+	stroke.Parent = btn
+	return btn
+end
+
+local speedTab = makeTabButton("🚀  Speed", 1)
+local jumpTab = makeTabButton("⬆  Jump", 2)
+local noclipTab = makeTabButton("👻  Noclip", 3)
+local teleportTab = makeTabButton("🌀  Teleport", 4)
+local playerTpTab = makeTabButton("👥  Player TP", 5)
+local espTab = makeTabButton("👁  ESP", 6)
+local serverTab = makeTabButton("🌐  Server", 7)
+local worldTab = makeTabButton("🌍  World", 8)
+local statsTab = makeTabButton("📊  Stats", 9)
+local animationTab = makeTabButton("🎭  Animations", 10)
+local clickTpTab = makeTabButton("🖱  Click TP", 11)
+local flyTab = makeTabButton("🕊  Fly", 12)
+
+--////////////////////////////////////////////////////
+-- CONTENT FRAME
+--////////////////////////////////////////////////////
+
+local content = Instance.new("Frame")
+content.Name = "Content"
+content.Size = UDim2.fromOffset(470, 370)
+content.Position = UDim2.fromOffset(238, 82)
+content.BackgroundColor3 = Color3.fromRGB(10, 8, 32)
+content.BorderSizePixel = 0
+content.Parent = main
+Instance.new("UICorner", content).CornerRadius = UDim.new(0, 14)
+
+local contentStroke = Instance.new("UIStroke")
+contentStroke.Thickness = 1.5
+contentStroke.Color = Color3.fromRGB(125, 45, 255)
+contentStroke.Transparency = 0.2
+contentStroke.Parent = content
+
+--////////////////////////////////////////////////////
+-- PAGE / UI HELPERS
+--////////////////////////////////////////////////////
+
+local pages = {}
+local tabButtons = {speedTab, jumpTab, noclipTab, teleportTab, playerTpTab, espTab, serverTab, worldTab, statsTab, animationTab, clickTpTab, flyTab}
+
+local function createPage(pageName, icon, description)
+	local page = Instance.new("ScrollingFrame")
+	page.Name = pageName .. "Page"
+	page.Size = UDim2.fromScale(1, 1)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 5
+	page.ScrollBarImageColor3 = Color3.fromRGB(170, 50, 255)
+	page.CanvasSize = UDim2.fromOffset(0, 0)
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	page.Visible = false
+	page.Parent = content
+	pages[pageName] = page
+
+	local heading = Instance.new("TextLabel")
+	heading.Size = UDim2.fromOffset(410, 44)
+	heading.Position = UDim2.fromOffset(25, 18)
+	heading.BackgroundTransparency = 1
+	heading.Text = icon .. "  " .. string.upper(pageName)
+	heading.TextColor3 = Color3.fromRGB(255, 255, 255)
+	heading.TextSize = 25
+	heading.Font = Enum.Font.GothamBlack
+	heading.TextXAlignment = Enum.TextXAlignment.Left
+	heading.Parent = page
+
+	local desc = Instance.new("TextLabel")
+	desc.Size = UDim2.fromOffset(410, 34)
+	desc.Position = UDim2.fromOffset(25, 60)
+	desc.BackgroundTransparency = 1
+	desc.Text = description
+	desc.TextColor3 = Color3.fromRGB(195, 185, 215)
+	desc.TextSize = 15
+	desc.Font = Enum.Font.Gotham
+	desc.TextXAlignment = Enum.TextXAlignment.Left
+	desc.TextWrapped = true
+	desc.Parent = page
+
+	return page
+end
+
+local function showPage(pageName, button)
+	for _, page in pairs(pages) do page.Visible = false end
+	for _, btn in ipairs(tabButtons) do btn.BackgroundColor3 = Color3.fromRGB(14, 10, 45) end
+	pages[pageName].Visible = true
+	button.BackgroundColor3 = Color3.fromRGB(105, 28, 230)
+end
+
+local function makeButton(parent, text, pos, size, color)
+	local btn = Instance.new("TextButton")
+	btn.Size = size or UDim2.fromOffset(190, 46)
+	btn.Position = pos
+	btn.BackgroundColor3 = color
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.TextSize = 16
+	btn.Font = Enum.Font.GothamBold
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+	return btn
+end
+
+local function makeSlider(parent, labelText, minValue, maxValue, startValue, y, callback)
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromOffset(410, 35)
+	label.Position = UDim2.fromOffset(25, y)
+	label.BackgroundTransparency = 1
+	label.Text = labelText .. ": " .. tostring(startValue)
+	label.TextColor3 = Color3.fromRGB(245, 235, 255)
+	label.TextSize = 17
+	label.Font = Enum.Font.GothamBold
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = parent
+
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.fromOffset(410, 12)
+	bar.Position = UDim2.fromOffset(25, y + 45)
+	bar.BackgroundColor3 = Color3.fromRGB(32, 22, 70)
+	bar.BorderSizePixel = 0
+	bar.Parent = parent
+	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame")
+	fill.BackgroundColor3 = Color3.fromRGB(175, 35, 255)
+	fill.BorderSizePixel = 0
+	fill.Parent = bar
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("TextButton")
+	knob.Size = UDim2.fromOffset(24, 24)
+	knob.BackgroundColor3 = Color3.fromRGB(245, 230, 255)
+	knob.Text = ""
+	knob.Parent = bar
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local draggingSlider = false
+
+	local function setPercent(percent)
+		percent = math.clamp(percent, 0, 1)
+		local value = math.floor(minValue + (maxValue - minValue) * percent)
+		fill.Size = UDim2.new(percent, 0, 1, 0)
+		knob.Position = UDim2.new(percent, -12, 0.5, -12)
+		label.Text = labelText .. ": " .. tostring(value)
+		callback(value)
+	end
+
+	local function setFromX(x)
+		setPercent((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X)
+	end
+
+	setPercent((startValue - minValue) / (maxValue - minValue))
+
+	bar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then draggingSlider = true; setFromX(input.Position.X) end
+	end)
+	knob.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then draggingSlider = true end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then draggingSlider = false end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if draggingSlider and input.UserInputType == Enum.UserInputType.MouseMovement then setFromX(input.Position.X) end
+	end)
+end
+
+--////////////////////////////////////////////////////
+-- SPEED TAB
+--////////////////////////////////////////////////////
+
+local speedPage = createPage("Speed", "🚀", "Speed von 1 bis 1000 einstellen.")
+makeSlider(speedPage, "Speed", 1, 1000, speedValue, 120, function(value)
+	speedValue = value
+	if speedEnabled then local h = getHumanoid(); if h then h.WalkSpeed = speedValue end end
+end)
+makeButton(speedPage, "✓ START", UDim2.fromOffset(25, 230), nil, Color3.fromRGB(20, 120, 65)).MouseButton1Click:Connect(startSpeed)
+makeButton(speedPage, "✕ STOP", UDim2.fromOffset(245, 230), nil, Color3.fromRGB(130, 20, 55)).MouseButton1Click:Connect(stopSpeed)
+
+--////////////////////////////////////////////////////
+-- JUMP TAB
+--////////////////////////////////////////////////////
+
+local jumpPage = createPage("Jump", "⬆", "Jump Power von 1 bis 1000 einstellen.")
+makeSlider(jumpPage, "Jump Power", 1, 1000, jumpValue, 120, function(value)
+	jumpValue = value
+	if jumpEnabled then local h = getHumanoid(); if h then h.UseJumpPower = true; h.JumpPower = jumpValue; h.JumpHeight = math.clamp(jumpValue / 7, 1, 150) end end
+end)
+makeButton(jumpPage, "✓ START", UDim2.fromOffset(25, 230), nil, Color3.fromRGB(20, 120, 65)).MouseButton1Click:Connect(startJump)
+makeButton(jumpPage, "✕ STOP", UDim2.fromOffset(245, 230), nil, Color3.fromRGB(130, 20, 55)).MouseButton1Click:Connect(stopJump)
+
+--////////////////////////////////////////////////////
+-- NOCLIP TAB
+--////////////////////////////////////////////////////
+
+local noclipPage = createPage("Noclip", "👻", "Noclip an/aus schalten.")
+makeButton(noclipPage, "✓ NOCLIP AN", UDim2.fromOffset(25, 130), nil, Color3.fromRGB(20, 120, 65)).MouseButton1Click:Connect(startNoclip)
+makeButton(noclipPage, "✕ NOCLIP AUS", UDim2.fromOffset(245, 130), nil, Color3.fromRGB(130, 20, 55)).MouseButton1Click:Connect(stopNoclip)
+
+--////////////////////////////////////////////////////
+-- TELEPORT TAB
+--////////////////////////////////////////////////////
+
+local teleportPage = createPage("Teleport", "🌀", "3 Speicherorte mit Tween-Modus und Tween-Speed.")
+local tweenButtons = {}
+
+local function updateTweenButtons()
+	for _, btn in ipairs(tweenButtons) do
+		btn.Text = tweenEnabled and "Tween: AN" or "Tween: AUS"
+		btn.BackgroundColor3 = tweenEnabled and Color3.fromRGB(20,120,65) or Color3.fromRGB(85,35,150)
+	end
+end
+
+local tweenToggle = makeButton(teleportPage, "Tween: AUS", UDim2.fromOffset(25, 105), UDim2.fromOffset(410, 38), Color3.fromRGB(85, 35, 150))
+table.insert(tweenButtons, tweenToggle)
+tweenToggle.MouseButton1Click:Connect(function() tweenEnabled = not tweenEnabled; updateTweenButtons() end)
+makeSlider(teleportPage, "Tween Speed", 10, 500, tweenSpeed, 165, function(value) tweenSpeed = value end)
+
+for slot = 1, 3 do
+	local y = 255 + ((slot - 1) * 50)
+	local saveBtn = makeButton(teleportPage, "SAVE " .. slot, UDim2.fromOffset(25, y), UDim2.fromOffset(190, 36), Color3.fromRGB(80, 35, 150))
+	local tpBtn = makeButton(teleportPage, "TELEPORT " .. slot, UDim2.fromOffset(245, y), UDim2.fromOffset(190, 36), Color3.fromRGB(120, 40, 200))
+	saveBtn.MouseButton1Click:Connect(function() savePosition(slot); saveBtn.Text = "SAVED " .. slot; saveBtn.BackgroundColor3 = Color3.fromRGB(20,120,65) end)
+	tpBtn.MouseButton1Click:Connect(function() teleportToSaved(slot) end)
+end
+
+--////////////////////////////////////////////////////
+-- PLAYER TP TAB
+--////////////////////////////////////////////////////
+
+local playerTpPage = createPage("PlayerTP", "👥", "Zu Spielern teleportieren. Tween und Geschwindigkeit sind hier auch drin.")
+local playerTweenToggle = makeButton(playerTpPage, "Tween: AUS", UDim2.fromOffset(25, 105), UDim2.fromOffset(410, 38), Color3.fromRGB(85,35,150))
+table.insert(tweenButtons, playerTweenToggle)
+playerTweenToggle.MouseButton1Click:Connect(function() tweenEnabled = not tweenEnabled; updateTweenButtons() end)
+makeSlider(playerTpPage, "Tween Speed", 10, 500, tweenSpeed, 165, function(value) tweenSpeed = value end)
+
+local playerListFrame = Instance.new("ScrollingFrame")
+playerListFrame.Size = UDim2.fromOffset(410, 150)
+playerListFrame.Position = UDim2.fromOffset(25, 255)
+playerListFrame.BackgroundColor3 = Color3.fromRGB(18, 12, 45)
+playerListFrame.BorderSizePixel = 0
+playerListFrame.ScrollBarThickness = 4
+playerListFrame.ScrollBarImageColor3 = Color3.fromRGB(170, 50, 255)
+playerListFrame.CanvasSize = UDim2.fromOffset(0, 0)
+playerListFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+playerListFrame.Parent = playerTpPage
+Instance.new("UICorner", playerListFrame).CornerRadius = UDim.new(0, 8)
+
+local playerListLayout = Instance.new("UIListLayout")
+playerListLayout.Padding = UDim.new(0, 6)
+playerListLayout.Parent = playerListFrame
+
+local function refreshPlayerButtons()
+	for _, child in ipairs(playerListFrame:GetChildren()) do
+		if child:IsA("TextButton") then child:Destroy() end
+	end
+	for _, targetPlayer in ipairs(Players:GetPlayers()) do
+		if targetPlayer ~= player then
+			local btn = makeButton(playerListFrame, "TP TO: " .. targetPlayer.Name, UDim2.fromOffset(0, 0), UDim2.fromOffset(390, 34), Color3.fromRGB(45, 18, 80))
+			btn.MouseButton1Click:Connect(function() teleportToPlayer(targetPlayer) end)
+		end
+	end
+end
+
+makeButton(playerTpPage, "⟳ REFRESH LIST", UDim2.fromOffset(25, 420), UDim2.fromOffset(410, 34), Color3.fromRGB(85,35,150)).MouseButton1Click:Connect(refreshPlayerButtons)
+refreshPlayerButtons()
+Players.PlayerAdded:Connect(refreshPlayerButtons)
+Players.PlayerRemoving:Connect(refreshPlayerButtons)
+
+--////////////////////////////////////////////////////
+-- ESP+ TAB
+--////////////////////////////////////////////////////
+
+local espPage = createPage("ESP", "👁", "ESP+ mit Name, Highlight und Box Anzeige.")
+makeButton(espPage, "✓ ESP AN", UDim2.fromOffset(25, 120), nil, Color3.fromRGB(20, 120, 65)).MouseButton1Click:Connect(startEsp)
+makeButton(espPage, "✕ ESP AUS", UDim2.fromOffset(245, 120), nil, Color3.fromRGB(130, 20, 55)).MouseButton1Click:Connect(stopEsp)
+
+local espNamesBtn = makeButton(espPage, "NAMES: AN", UDim2.fromOffset(25, 190), UDim2.fromOffset(410, 38), Color3.fromRGB(20,120,65))
+local espHighlightBtn = makeButton(espPage, "HIGHLIGHT: AN", UDim2.fromOffset(25, 245), UDim2.fromOffset(410, 38), Color3.fromRGB(20,120,65))
+local espBoxBtn = makeButton(espPage, "BOX: AUS", UDim2.fromOffset(25, 300), UDim2.fromOffset(410, 38), Color3.fromRGB(85,35,150))
+
+espNamesBtn.MouseButton1Click:Connect(function()
+	espNamesEnabled = not espNamesEnabled
+	espNamesBtn.Text = espNamesEnabled and "NAMES: AN" or "NAMES: AUS"
+	espNamesBtn.BackgroundColor3 = espNamesEnabled and Color3.fromRGB(20,120,65) or Color3.fromRGB(85,35,150)
+end)
+
+espHighlightBtn.MouseButton1Click:Connect(function()
+	espHighlightEnabled = not espHighlightEnabled
+	espHighlightBtn.Text = espHighlightEnabled and "HIGHLIGHT: AN" or "HIGHLIGHT: AUS"
+	espHighlightBtn.BackgroundColor3 = espHighlightEnabled and Color3.fromRGB(20,120,65) or Color3.fromRGB(85,35,150)
+end)
+
+espBoxBtn.MouseButton1Click:Connect(function()
+	espBoxEnabled = not espBoxEnabled
+	espBoxBtn.Text = espBoxEnabled and "BOX: AN" or "BOX: AUS"
+	espBoxBtn.BackgroundColor3 = espBoxEnabled and Color3.fromRGB(20,120,65) or Color3.fromRGB(85,35,150)
+end)
+
+--////////////////////////////////////////////////////
+-- CLICK TP TAB
+--////////////////////////////////////////////////////
+
+local clickTpPage = createPage("ClickTP", "🖱", "Klicke irgendwo hin, um dich dort hin zu teleportieren.")
+local clickTpBtn = makeButton(clickTpPage, "CLICK TP: AUS", UDim2.fromOffset(25, 120), UDim2.fromOffset(410, 42), Color3.fromRGB(85,35,150))
+clickTpBtn.MouseButton1Click:Connect(function()
+	if clickTpEnabled then
+		stopClickTp()
+	else
+		startClickTp()
+	end
+	clickTpBtn.Text = clickTpEnabled and "CLICK TP: AN" or "CLICK TP: AUS"
+	clickTpBtn.BackgroundColor3 = clickTpEnabled and Color3.fromRGB(20,120,65) or Color3.fromRGB(85,35,150)
+end)
+
+local clickTpInfo = Instance.new("TextLabel")
+clickTpInfo.Size = UDim2.fromOffset(410, 120)
+clickTpInfo.Position = UDim2.fromOffset(25, 190)
+clickTpInfo.BackgroundTransparency = 1
+clickTpInfo.TextColor3 = Color3.fromRGB(195,185,215)
+clickTpInfo.TextSize = 15
+clickTpInfo.Font = Enum.Font.Gotham
+clickTpInfo.TextWrapped = true
+clickTpInfo.TextXAlignment = Enum.TextXAlignment.Left
+clickTpInfo.TextYAlignment = Enum.TextYAlignment.Top
+clickTpInfo.Text = "Tipp: Wenn Tween im Teleport-Tab aktiviert ist, nutzt Click TP auch den Tween-Speed. So kannst du smooth zur angeklickten Stelle fliegen."
+clickTpInfo.Parent = clickTpPage
+
+--////////////////////////////////////////////////////
+-- FLY TAB
+--////////////////////////////////////////////////////
+
+local flyPage = createPage("Fly", "🕊", "Fliegen mit WASD, Space hoch, LeftCtrl runter.")
+makeSlider(flyPage, "Fly Speed", 10, 500, flySpeed, 115, function(value)
+	flySpeed = value
+end)
+
+local flyBtn = makeButton(flyPage, "FLY: AUS", UDim2.fromOffset(25, 220), UDim2.fromOffset(410, 42), Color3.fromRGB(85,35,150))
+flyBtn.MouseButton1Click:Connect(function()
+	if flyEnabled then
+		stopFly()
+	else
+		startFly()
+	end
+	flyBtn.Text = flyEnabled and "FLY: AN" or "FLY: AUS"
+	flyBtn.BackgroundColor3 = flyEnabled and Color3.fromRGB(20,120,65) or Color3.fromRGB(85,35,150)
+end)
+
+--////////////////////////////////////////////////////
+-- SERVER TAB
+--////////////////////////////////////////////////////
+
+local serverPage = createPage("Server", "🌐", "Rejoin 1:1 oder Server Hop.")
+makeButton(serverPage, "⟳ REJOIN 1:1", UDim2.fromOffset(25, 130), nil, Color3.fromRGB(85, 35, 150)).MouseButton1Click:Connect(rejoinSameServer)
+makeButton(serverPage, "⇄ SERVER HOP", UDim2.fromOffset(245, 130), nil, Color3.fromRGB(120, 40, 200)).MouseButton1Click:Connect(serverHop)
+
+--////////////////////////////////////////////////////
+-- WORLD TAB
+--////////////////////////////////////////////////////
+
+local function applyWorldLighting()
+	Lighting.ClockTime = clockTimeValue
+	Lighting.Brightness = brightnessValue
+	Lighting.ExposureCompensation = fullbrightEnabled and 1.5 or 0
+	Lighting.FogEnd = fullbrightEnabled and 100000 or 1000
+	Lighting.GlobalShadows = not fullbrightEnabled
+	Lighting.Ambient = fullbrightEnabled and Color3.fromRGB(255,255,255) or Color3.fromRGB(127,127,127)
+	Lighting.OutdoorAmbient = fullbrightEnabled and Color3.fromRGB(255,255,255) or Color3.fromRGB(127,127,127)
+end
+
+local function startFullbrightLoop()
+	if fullbrightConnection then fullbrightConnection:Disconnect() end
+	fullbrightConnection = RunService.RenderStepped:Connect(function()
+		if fullbrightEnabled then
+			applyWorldLighting()
+		end
+	end)
+end
+
+local function stopFullbrightLoop()
+	if fullbrightConnection then
+		fullbrightConnection:Disconnect()
+		fullbrightConnection = nil
+	end
+end
+
+local worldPage = createPage("World", "🌍", "Lighting und Welt-Effekte ändern.")
+local fullbrightBtn = makeButton(worldPage, "FULLBRIGHT: AUS", UDim2.fromOffset(25, 110), UDim2.fromOffset(410, 38), Color3.fromRGB(85, 35, 150))
+fullbrightBtn.MouseButton1Click:Connect(function()
+	fullbrightEnabled = not fullbrightEnabled
+
+	if fullbrightEnabled then
+		brightnessValue = math.max(brightnessValue, 8)
+		startFullbrightLoop()
+	else
+		stopFullbrightLoop()
+		brightnessValue = 2
+	end
+
+	applyWorldLighting()
+	fullbrightBtn.Text = fullbrightEnabled and "FULLBRIGHT: AN" or "FULLBRIGHT: AUS"
+	fullbrightBtn.BackgroundColor3 = fullbrightEnabled and Color3.fromRGB(20,120,65) or Color3.fromRGB(85,35,150)
+end)
+
+makeSlider(worldPage, "Clock Time", 0, 24, 14, 180, function(value)
+	clockTimeValue = value
+	applyWorldLighting()
+end)
+
+makeSlider(worldPage, "Brightness", 0, 20, 2, 280, function(value)
+	brightnessValue = value
+	applyWorldLighting()
+end)
+
+--////////////////////////////////////////////////////
+-- STATS TAB
+--////////////////////////////////////////////////////
+
+local statsPage = createPage("Stats", "📊", "Live Informationen über dich und den Server.")
+local statsLabel = Instance.new("TextLabel")
+statsLabel.Size = UDim2.fromOffset(410, 300)
+statsLabel.Position = UDim2.fromOffset(25, 105)
+statsLabel.BackgroundTransparency = 1
+statsLabel.TextColor3 = Color3.fromRGB(255,255,255)
+statsLabel.TextXAlignment = Enum.TextXAlignment.Left
+statsLabel.TextYAlignment = Enum.TextYAlignment.Top
+statsLabel.TextSize = 16
+statsLabel.Font = Enum.Font.GothamBold
+statsLabel.TextWrapped = true
+statsLabel.Parent = statsPage
+
+statsConnection = RunService.RenderStepped:Connect(function()
+	local humanoid = getHumanoid()
+	local root = getRoot()
+	local health = humanoid and math.floor(humanoid.Health) or 0
+	local walk = humanoid and math.floor(humanoid.WalkSpeed) or 0
+	local jump = humanoid and math.floor(humanoid.JumpPower) or 0
+	local pos = root and root.Position or Vector3.zero
+	local vel = root and math.floor(root.AssemblyLinearVelocity.Magnitude) or 0
+	statsLabel.Text = "Health: " .. health ..
+		"\nWalkSpeed: " .. walk ..
+		"\nJumpPower: " .. jump ..
+		"\nVelocity: " .. vel ..
+		"\n\nPosition:" ..
+		"\nX: " .. math.floor(pos.X) ..
+		"\nY: " .. math.floor(pos.Y) ..
+		"\nZ: " .. math.floor(pos.Z) ..
+		"\n\nPlayers: " .. #Players:GetPlayers() ..
+		"\nJobId:\n" .. game.JobId
+end)
+
+--////////////////////////////////////////////////////
+-- ANIMATION TAB
+--////////////////////////////////////////////////////
+
+local animationPage = createPage("Animations", "🎭", "Dance, Allow Run und Animation-Speed.")
+
+local function stopAnimation()
+	if currentAnimationTrack then
+		currentAnimationTrack:Stop()
+		currentAnimationTrack = nil
+	end
+end
+
+local function playAnimation(animationId)
+	local humanoid = getHumanoid()
+	if not humanoid then return end
+	stopAnimation()
+	local animation = Instance.new("Animation")
+	animation.AnimationId = "rbxassetid://" .. tostring(animationId)
+	local track = humanoid:LoadAnimation(animation)
+	track.Looped = true
+	track.Priority = allowRunWithDance and Enum.AnimationPriority.Idle or Enum.AnimationPriority.Action
+	track:Play()
+	track:AdjustSpeed(animationSpeed)
+	currentAnimationTrack = track
+end
+
+makeSlider(animationPage, "Animation Speed", 1, 5, 1, 100, function(value)
+	animationSpeed = value
+	if currentAnimationTrack then currentAnimationTrack:AdjustSpeed(animationSpeed) end
+end)
+
+local allowRunBtn = makeButton(animationPage, "ALLOW RUN: AN", UDim2.fromOffset(25, 175), UDim2.fromOffset(410, 36), Color3.fromRGB(20,120,65))
+allowRunBtn.MouseButton1Click:Connect(function()
+	allowRunWithDance = not allowRunWithDance
+	allowRunBtn.Text = allowRunWithDance and "ALLOW RUN: AN" or "ALLOW RUN: AUS"
+	allowRunBtn.BackgroundColor3 = allowRunWithDance and Color3.fromRGB(20,120,65) or Color3.fromRGB(85,35,150)
+end)
+
+local dances = {
+	{"DANCE 1", 507771019}, {"DANCE 2", 507776043},
+	{"DANCE 3", 507777268}, {"DANCE 4", 507777451},
+	{"DANCE 5", 507771955}, {"DANCE 6", 507772104},
+	{"ZOMBIE", 616158929}, {"NINJA", 656118852},
+	{"LAY", 282574440}, {"WAVE", 507770239}
+}
+
+for i, data in ipairs(dances) do
+	local col = (i - 1) % 2
+	local row = math.floor((i - 1) / 2)
+	local x = col == 0 and 25 or 245
+	local y = 230 + row * 48
+	makeButton(animationPage, data[1], UDim2.fromOffset(x, y), UDim2.fromOffset(190, 36), Color3.fromRGB(120,40,200)).MouseButton1Click:Connect(function()
+		playAnimation(data[2])
+	end)
+end
+
+makeButton(animationPage, "STOP ANIMATION", UDim2.fromOffset(25, 485), UDim2.fromOffset(410, 40), Color3.fromRGB(130,20,55)).MouseButton1Click:Connect(stopAnimation)
+
+--////////////////////////////////////////////////////
+-- TAB BUTTON EVENTS
+--////////////////////////////////////////////////////
+
+speedTab.MouseButton1Click:Connect(function() showPage("Speed", speedTab) end)
+jumpTab.MouseButton1Click:Connect(function() showPage("Jump", jumpTab) end)
+noclipTab.MouseButton1Click:Connect(function() showPage("Noclip", noclipTab) end)
+teleportTab.MouseButton1Click:Connect(function() showPage("Teleport", teleportTab) end)
+playerTpTab.MouseButton1Click:Connect(function() showPage("PlayerTP", playerTpTab) end)
+espTab.MouseButton1Click:Connect(function() showPage("ESP", espTab) end)
+serverTab.MouseButton1Click:Connect(function() showPage("Server", serverTab) end)
+worldTab.MouseButton1Click:Connect(function() showPage("World", worldTab) end)
+statsTab.MouseButton1Click:Connect(function() showPage("Stats", statsTab) end)
+animationTab.MouseButton1Click:Connect(function() showPage("Animations", animationTab) end)
+clickTpTab.MouseButton1Click:Connect(function() showPage("ClickTP", clickTpTab) end)
+flyTab.MouseButton1Click:Connect(function() showPage("Fly", flyTab) end)
+
+showPage("Speed", speedTab)
+updateTweenButtons()
+
+--////////////////////////////////////////////////////
+-- CLOSE / MINIMIZE BUTTONS
+--////////////////////////////////////////////////////
+
+closeBtn.MouseButton1Click:Connect(function()
+	stopSpeed()
+	stopJump()
+	stopNoclip()
+	stopEsp()
+	stopAnimation()
+	stopClickTp()
+	stopFly()
+	if statsConnection then statsConnection:Disconnect() end
+	resetMovement()
+	gui:Destroy()
+end)
+
+local minimized = false
+minimizeBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	sidebar.Visible = not minimized
+	content.Visible = not minimized
+	main.Size = minimized and UDim2.fromOffset(730, 75) or UDim2.fromOffset(730, 470)
+end)
+
+--////////////////////////////////////////////////////
+-- GUI DRAGGING - NUR AM TITEL
+--////////////////////////////////////////////////////
+
+local draggingGui = false
+local dragStart = nil
+local startPos = nil
+
+title.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		draggingGui = true
+		dragStart = input.Position
+		startPos = main.Position
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then draggingGui = false end
+	keysDown[input.KeyCode] = nil
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if draggingGui and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+--////////////////////////////////////////////////////
+-- KEYBIND SYSTEM
+--////////////////////////////////////////////////////
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	keysDown[input.KeyCode] = true
+
+	if input.KeyCode == Enum.KeyCode.P then
+		main.Visible = not main.Visible
+	end
+end)
+
+--////////////////////////////////////////////////////
+-- RESPAWN SUPPORT
+--////////////////////////////////////////////////////
+
+player.CharacterAdded:Connect(function()
+	task.wait(0.8)
+	if speedEnabled then startSpeed() end
+	if jumpEnabled then startJump() end
+	if noclipEnabled then startNoclip() end
+	if flyEnabled then startFly() end
+	if espEnabled then startEsp() end
+end)
+
+print("GalaxyMultiToolGui loaded. Press P to open/close.")
